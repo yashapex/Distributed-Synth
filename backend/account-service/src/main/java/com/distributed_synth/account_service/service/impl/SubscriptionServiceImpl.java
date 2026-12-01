@@ -34,22 +34,22 @@ public class SubscriptionServiceImpl implements SubscriptionService {
     private final PlanRepository planRepository;
 //    private final ProjectMemberRepository projectMemberRepository;
 
-    private final Integer FREE_TIER_PROJECTS_ALLOWED = 100;
+    private static final int FREE_TIER_TOKENS_PER_DAY = 50_000;
+    private static final int  FREE_TIER_PROJECTS_ALLOWED = 5;
 
 
     @Override
     public SubscriptionResponse getCurrentSubscription() {
         Long userId = authUtil.getCurrentUserId();
 
-        var currentSubscription = subscriptionRepository.findByUserIdAndStatusIn(userId, Set.of(
-                SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE,
-                SubscriptionStatus.TRIALING
-        )).orElse(
-                new Subscription()
-        );
+        var currentSubscription = subscriptionRepository
+                .findFirstByUserIdAndStatusInOrderByPlanIdDescCreatedAtDesc(userId, Set.of(
+                        SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE, SubscriptionStatus.TRIALING))
+                .orElse(new Subscription());
 
         return subscriptionMapper.toSubscriptionResponse(currentSubscription);
     }
+
 
     @Override
     public void activateSubscription(Long userId, Long planId, String subscriptionId, String customerId) {
@@ -93,7 +93,7 @@ public class SubscriptionServiceImpl implements SubscriptionService {
             hasSubscriptionUpdated = true;
         }
 
-        if(cancelAtPeriodEnd != null && cancelAtPeriodEnd != subscription.getCancelAtPeriodEnd()) {
+        if(cancelAtPeriodEnd != null && !cancelAtPeriodEnd.equals(subscription.getCancelAtPeriodEnd())) {
             subscription.setCancelAtPeriodEnd(cancelAtPeriodEnd);
             hasSubscriptionUpdated = true;
         }
@@ -149,13 +149,23 @@ public class SubscriptionServiceImpl implements SubscriptionService {
 
     @Override
     public PlanDto getCurrentSubscribedPlanByUser() {
-        Long userId = authUtil.getCurrentUserId();
-
-        SubscriptionResponse subscriptionResponse = getCurrentSubscription();
-
-        return subscriptionResponse.plan();
+        SubscriptionResponse response = getCurrentSubscription();
+        if (response == null || response.plan() == null) {
+            return freeTierPlan();
+        }
+        return response.plan();
     }
 
+    private PlanDto freeTierPlan() {
+        return new PlanDto(
+                null,
+                "Free Plan",
+                FREE_TIER_PROJECTS_ALLOWED,
+                FREE_TIER_TOKENS_PER_DAY,
+                false,
+                "0"
+        );
+    }
 //    @Override
 //    public boolean canCreateNewProject() {
 //        Long userId = authUtil.getCurrentUserId();

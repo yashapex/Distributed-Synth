@@ -42,12 +42,12 @@ spec:
                 secretKeyRef:
                   name: app-secrets
                   key: JWT_SECRET
-            - name: STRIPE_API_KEY          
+            - name: STRIPE_API_SECRET
               valueFrom:
                 secretKeyRef:
                   name: app-secrets
-                  key: STRIPE_API_KEY
-            - name: STRIPE_WEBHOOK_SECRET   
+                  key: STRIPE_API_SECRET
+            - name: STRIPE_WEBHOOK_SECRET
               valueFrom:
                 secretKeyRef:
                   name: app-secrets

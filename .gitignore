@@ -2,3 +2,15 @@
 # Environment variables
 .env
 **/.env
+.target
+
+# IntelliJ IDEA
+.idea/
+*.iml
+
+# Maven / Java build outputs
+**/target/
+
+# Node / Frontend
+**/node_modules/
+**/dist/

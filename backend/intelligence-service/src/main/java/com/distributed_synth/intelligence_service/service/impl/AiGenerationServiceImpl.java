@@ -26,10 +26,13 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -52,7 +55,6 @@ public class AiGenerationServiceImpl implements AiGenerationService {
     private final WorkspaceClient workspaceClient;
     private final KafkaTemplate<String, Object> kafkaTemplate;
 
-
     private static final Pattern FILE_TAG_PATTERN = Pattern.compile("<file path=\"([^\"]+)\">(.*?)</file>", Pattern.DOTALL);
 
     @Override
@@ -64,13 +66,20 @@ public class AiGenerationServiceImpl implements AiGenerationService {
         Long userId = authUtil.getCurrentUserId();
         ChatSession chatSession = createChatSessionIfNotExists(projectId, userId);
 
-        Map<String, Object> advisorParams = Map.of(
-                "userId", userId,
-                "projectId", projectId
-        );
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        String jwtToken = (authentication != null && authentication.getCredentials() instanceof String token)
+                ? token
+                : null;
+
+        Map<String, Object> advisorParams = new HashMap<>();
+        advisorParams.put("userId", userId);
+        advisorParams.put("projectId", projectId);
+        if (jwtToken != null) {
+            advisorParams.put("jwtToken", jwtToken);
+        }
 
         StringBuilder fullResponseBuffer = new StringBuilder();
-        CodeGenerationTools codeGenerationTools = new CodeGenerationTools(projectId, workspaceClient);
+        CodeGenerationTools codeGenerationTools = new CodeGenerationTools(projectId, workspaceClient, jwtToken);
 
         AtomicReference<Long> startTime = new AtomicReference<>(System.currentTimeMillis());
         AtomicReference<Long> endTime = new AtomicReference<>(0L);
@@ -91,9 +100,8 @@ public class AiGenerationServiceImpl implements AiGenerationService {
                     if (response.getResults() != null && !response.getResults().isEmpty()) {
                         String content = response.getResult().getOutput().getText();
 
-                        if (content != null && !content.isEmpty() && endTime.get() == 0) { // first non-empty chunk received
+                        if (content != null && !content.isEmpty() && endTime.get() == 0) {
                             endTime.set(System.currentTimeMillis());
-
                         }
 
                         if (response.getMetadata().getUsage() != null) {
@@ -105,13 +113,11 @@ public class AiGenerationServiceImpl implements AiGenerationService {
                 })
                 .doOnComplete(() -> {
                     Schedulers.boundedElastic().schedule(() -> {
-//                        parseAndSaveFiles(fullResponseBuffer.toString(), projectId);
-
-                        long duration = (endTime.get() - startTime.get()) /  1000;
+                        long duration = (endTime.get() - startTime.get()) / 1000;
                         finalizeChats(userMessage, chatSession, fullResponseBuffer.toString(), duration, usageRef.get(), userId);
                     });
                 })
-                .doOnError(error -> log.error("Error during streaming for projectId: {}", projectId))
+                .doOnError(error -> log.error("Error during streaming for projectId: {}", projectId, error))
                 .map(response -> {
                     if (response.getResults() != null && !response.getResults().isEmpty()) {
                         String text = response.getResult().getOutput().getText();
@@ -124,18 +130,17 @@ public class AiGenerationServiceImpl implements AiGenerationService {
     private void finalizeChats(String userMessage, ChatSession chatSession, String fullText, Long duration, Usage usage, Long userId) {
         Long projectId = chatSession.getId().getProjectId();
 
-        if(usage != null) {
+        if (usage != null) {
             int totalTokens = usage.getTotalTokens();
             usageService.recordTokenUsage(chatSession.getId().getUserId(), totalTokens);
         }
 
-        // Save the User message
         chatMessageRepository.save(
                 ChatMessage.builder()
                         .chatSession(chatSession)
                         .role(MessageRole.USER)
                         .content(userMessage)
-                        .tokensUsed(usage.getPromptTokens())
+                        .tokensUsed(usage != null ? usage.getPromptTokens() : 0)
                         .build()
         );
 
@@ -143,7 +148,7 @@ public class AiGenerationServiceImpl implements AiGenerationService {
                 .role(MessageRole.ASSISTANT)
                 .content("Assistant Message here...")
                 .chatSession(chatSession)
-                .tokensUsed(usage.getCompletionTokens())
+                .tokensUsed(usage != null ? usage.getCompletionTokens() : 0)
                 .build();
 
         assistantChatMessage = chatMessageRepository.save(assistantChatMessage);
@@ -160,19 +165,18 @@ public class AiGenerationServiceImpl implements AiGenerationService {
         chatEventList.stream()
                 .filter(e -> e.getType() == ChatEventType.FILE_EDIT)
                 .forEach(e -> {
-                        String sagaId = UUID.randomUUID().toString();
-                        e.setSagaId(sagaId);
-                        FileStoreRequestEvent fileStoreRequestEvent = new FileStoreRequestEvent(
-                                projectId,
-                                sagaId,
-                                e.getFilePath(),
-                                e.getContent(),
-                                userId
-                        );
-                        log.info("Storage request event sent: {}", e.getFilePath());
-                        kafkaTemplate.send("file-storage-request-event", "project-"+ projectId, fileStoreRequestEvent);
-                    }
-                );
+                    String sagaId = UUID.randomUUID().toString();
+                    e.setSagaId(sagaId);
+                    FileStoreRequestEvent fileStoreRequestEvent = new FileStoreRequestEvent(
+                            projectId,
+                            sagaId,
+                            e.getFilePath(),
+                            e.getContent(),
+                            userId
+                    );
+                    log.info("Storage request event sent: {}", e.getFilePath());
+                    kafkaTemplate.send("file-storage-request-event", "project-" + projectId, fileStoreRequestEvent);
+                });
 
         chatEventRepository.saveAll(chatEventList);
     }
@@ -181,12 +185,10 @@ public class AiGenerationServiceImpl implements AiGenerationService {
         ChatSessionId chatSessionId = new ChatSessionId(projectId, userId);
         ChatSession chatSession = chatSessionRepository.findById(chatSessionId).orElse(null);
 
-        if(chatSession == null) {
-
+        if (chatSession == null) {
             chatSession = ChatSession.builder()
                     .id(chatSessionId)
                     .build();
-
             chatSession = chatSessionRepository.save(chatSession);
         }
         return chatSession;

@@ -40,6 +40,7 @@ public class StripePaymentProcessor implements PaymentProcessor {
 
     @Override
     public CheckoutResponse createCheckoutSessionUrl(CheckoutRequest request) {
+        log.info(">>> checkout v3 reached, planId={}", request.planId());
         Plan plan = planRepository.findById(request.planId()).orElseThrow(() ->
                 new ResourceNotFoundException("Plan", request.planId().toString()));
 
@@ -51,29 +52,39 @@ public class StripePaymentProcessor implements PaymentProcessor {
                 .addLineItem(
                         SessionCreateParams.LineItem.builder().setPrice(plan.getStripePriceId()).setQuantity(1L).build())
                 .setMode(SessionCreateParams.Mode.SUBSCRIPTION)
-                .setSubscriptionData(
-                        new SessionCreateParams.SubscriptionData.Builder()
-                                .setBillingMode(SessionCreateParams.SubscriptionData.BillingMode.builder()
-                                        .setType(SessionCreateParams.SubscriptionData.BillingMode.Type.FLEXIBLE)
-                                        .build())
-                                .build()
-                )
-                .setSuccessUrl(frontendUrl + "/success.html?session_id={CHECKOUT_SESSION_ID}")
-                .setCancelUrl(frontendUrl + "/cancel.html")
+//                .setSubscriptionData(
+//                        new SessionCreateParams.SubscriptionData.Builder()
+//                                .setBillingMode(SessionCreateParams.SubscriptionData.BillingMode.builder()
+//                                        .setType(SessionCreateParams.SubscriptionData.BillingMode.Type.FLEXIBLE)
+//                                        .build())
+//                                .build()
+//                )
+//                .setSuccessUrl(frontendUrl + "/success.html?session_id={CHECKOUT_SESSION_ID}")
+//                .setCancelUrl(frontendUrl + "/cancel.html")
+                .setSuccessUrl(frontendUrl + "/profile?checkout=success")
+                .setCancelUrl(frontendUrl + "/profile?checkout=cancel")
                 .putMetadata("user_id", userId.toString())
                 .putMetadata("plan_id", plan.getId().toString());
 
         try {
             String stripeCustomerId = user.getStripeCustomerId();
-            if(stripeCustomerId == null || stripeCustomerId.isEmpty()) {
-                params.setCustomerEmail(user.getUsername());
+            if (stripeCustomerId == null || stripeCustomerId.isEmpty()) {
+                String email = user.getUsername() != null && user.getUsername().contains("@")
+                        ? user.getUsername()
+                        : user.getName();
+                if (email != null && email.contains("@")) {
+                    params.setCustomerEmail(email);
+                }
             } else {
-                params.setCustomer(stripeCustomerId); // stripe customer Id
+                params.setCustomer(stripeCustomerId);
             }
-            Session session = Session.create(params.build()); // making api call to the Stripe Backend
+            log.info(">>> calling Stripe, priceId={}", plan.getStripePriceId());
+            Session session = Session.create(params.build());
+            log.info(">>> Stripe session created: id={}, url={}", session.getId(), session.getUrl());
             return new CheckoutResponse(session.getUrl());
         } catch (StripeException e) {
-            throw new RuntimeException(e);
+            log.error("Stripe Checkout session creation failed: {}", e.getMessage(), e);
+            throw new BadRequestException("Stripe error: " + e.getMessage());
         }
     }
 

@@ -17,6 +17,6 @@ public interface WorkspaceClient {
     String getFileContent(@PathVariable("projectId") Long projectId, @RequestParam("path") String path);
 
     @GetMapping("/internal/v1/projects/{projectId}/permissions/check")
-    boolean checkPermission(@PathVariable("projectId") Long projectId, @RequestParam("permission") ProjectPermission projectPermission);
+    boolean checkPermission(@PathVariable("projectId") Long projectId, @RequestParam("projectPermission") ProjectPermission projectPermission);
 
 }

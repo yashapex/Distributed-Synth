@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: synth-frontend
+  namespace: synth-core
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: synth-frontend
+  template:
+    metadata:
+      labels:
+        app: synth-frontend
+    spec:
+      containers:
+        - name: synth-frontend
+          image: yashgupta777/synth-frontend:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: synth-frontend
+  namespace: synth-core
+spec:
+  type: ClusterIP
+  selector:
+    app: synth-frontend
+  ports:
+    - port: 80
+      targetPort: 80

@@ -2,7 +2,7 @@
 services:
   pgvector:
     image: pgvector/pgvector:0.8.1-pg18-trixie
-    container_name: pgvector-db-lovable
+    container_name: pgvector-db-synth
     environment:
       POSTGRES_DB: Synth-account-db
 

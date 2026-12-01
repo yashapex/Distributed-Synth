@@ -41,7 +41,7 @@ public class ProjectMemberServiceImpl implements ProjectMemberService {
     public List<MemberResponse> getProjectMembers(Long projectId) {
         return projectMemberRepository.findByIdProjectId(projectId)
                 .stream()
-                .map(projectMemberMapper::toProjectMemberResponseFromMember)
+                .map(this::toEnrichedMemberResponse)
                 .toList();
     }
 
@@ -111,5 +111,22 @@ public class ProjectMemberServiceImpl implements ProjectMemberService {
 
     public Project getAccessibleProjectById(Long projectId, Long userId) {
         return projectRepository.findAccessibleProjectById(projectId, userId).orElseThrow();
+    }
+
+    private MemberResponse toEnrichedMemberResponse(ProjectMember member) {
+        Long memberUserId = member.getId().getUserId();
+        UserDto user = null;
+        try {
+            user = accountClient.getUserById(memberUserId);
+        } catch (Exception ignored) {
+        }
+
+        return new MemberResponse(
+                memberUserId,
+                user != null ? user.username() : "",
+                user != null ? user.name() : "Unknown User",
+                member.getProjectRole(),
+                member.getInvitedAt()
+        );
     }
 }

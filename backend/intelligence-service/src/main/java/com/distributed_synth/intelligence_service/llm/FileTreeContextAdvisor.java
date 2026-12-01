@@ -12,6 +12,9 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
@@ -30,14 +33,14 @@ public class FileTreeContextAdvisor implements StreamAdvisor {
     public Flux<ChatClientResponse> adviseStream(ChatClientRequest request, StreamAdvisorChain streamAdvisorChain) {
         Map<String, Object> context = request.context();
         Long projectId = Long.parseLong(context.getOrDefault("projectId", 0).toString());
+        String jwtToken = context.get("jwtToken") instanceof String token ? token : null;
 
-        ChatClientRequest augmentedChatClientRequest = augmentRequestWithFileTree(request, projectId);
+        ChatClientRequest augmentedChatClientRequest = augmentRequestWithFileTree(request, projectId, jwtToken);
 
         return streamAdvisorChain.nextStream(augmentedChatClientRequest);
     }
 
-    private ChatClientRequest augmentRequestWithFileTree(ChatClientRequest request, Long projectId) {
-
+    private ChatClientRequest augmentRequestWithFileTree(ChatClientRequest request, Long projectId, String jwtToken) {
         List<Message> incomingMessages = request.prompt().getInstructions();
 
         Message systemMessage = incomingMessages.stream()
@@ -51,13 +54,12 @@ public class FileTreeContextAdvisor implements StreamAdvisor {
 
         List<Message> allMessages = new ArrayList<>();
 
-        // Add original system message
         if (systemMessage != null) {
             allMessages.add(systemMessage);
         }
 
-        List<FileNode> fileTree = workspaceClient.getFileTree(projectId).files();
-        String fileTreeContext = "\n\n ---- FILE_TREE ----\n"+fileTree.toString();
+        List<FileNode> fileTree = fetchFileTreeWithToken(projectId, jwtToken);
+        String fileTreeContext = "\n\n ---- FILE_TREE ----\n" + fileTree.toString();
         allMessages.add(new SystemMessage(fileTreeContext));
 
         allMessages.addAll(userMessages);
@@ -68,6 +70,21 @@ public class FileTreeContextAdvisor implements StreamAdvisor {
                 .build();
     }
 
+    private List<FileNode> fetchFileTreeWithToken(Long projectId, String jwtToken) {
+        SecurityContext previousContext = SecurityContextHolder.getContext();
+        try {
+            if (jwtToken != null && !jwtToken.isBlank()) {
+                SecurityContext tempContext = SecurityContextHolder.createEmptyContext();
+                tempContext.setAuthentication(
+                        new UsernamePasswordAuthenticationToken(null, jwtToken, List.of())
+                );
+                SecurityContextHolder.setContext(tempContext);
+            }
+            return workspaceClient.getFileTree(projectId).files();
+        } finally {
+            SecurityContextHolder.setContext(previousContext);
+        }
+    }
 
     @Override
     public String getName() {
@@ -79,18 +96,3 @@ public class FileTreeContextAdvisor implements StreamAdvisor {
         return 0;
     }
 }
-
-
-
-
-
-
-// System Prompt + File Tree + User message
-
-
-
-
-
-
-
-
